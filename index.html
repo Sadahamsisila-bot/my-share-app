@@ -1,0 +1,211 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>PC-Phone Message Share</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://unpkg.com/lucide@latest"></script>
+    <style>
+        body { background-color: #f1f5f9; font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; }
+        .message-bubble { 
+            max-width: 80%; 
+            padding: 12px 16px; 
+            border-radius: 18px;
+            font-size: 15px;
+            line-height: 1.4;
+            box-shadow: 0 1px 2px rgba(0,0,0,0.1);
+        }
+        .my-msg { background-color: #2563eb; color: white; border-bottom-right-radius: 4px; }
+        .other-msg { background-color: white; color: #1e293b; border-bottom-left-radius: 4px; border: 1px solid #e2e8f0; }
+        #messageList::-webkit-scrollbar { width: 6px; }
+        #messageList::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 10px; }
+    </style>
+</head>
+<body class="h-screen flex flex-col overflow-hidden">
+
+    <!-- App Header -->
+    <nav class="bg-blue-600 text-white px-4 py-3 shadow-lg flex justify-between items-center shrink-0">
+        <div class="flex items-center gap-2">
+            <i data-lucide="share-2" class="w-5 h-5"></i>
+            <h1 class="font-bold text-lg tracking-tight">Direct Share</h1>
+        </div>
+        <div class="flex gap-3">
+            <button id="clearBtn" class="p-2 hover:bg-blue-700 rounded-full transition-all" title="Clear Chat">
+                <i data-lucide="trash-2" class="w-5 h-5"></i>
+            </button>
+        </div>
+    </nav>
+
+    <!-- User Status -->
+    <div id="status" class="bg-blue-50 text-[10px] py-1 px-4 text-blue-700 font-mono text-center border-b border-blue-100">
+        Connecting to Secure Cloud...
+    </div>
+
+    <!-- Chat Area -->
+    <main id="messageList" class="flex-1 overflow-y-auto p-4 space-y-4 bg-[#f8fafc]">
+        <div class="flex flex-col items-center justify-center h-full text-gray-400 space-y-2">
+            <i data-lucide="loader-2" class="w-8 h-8 animate-spin"></i>
+            <p>Setting up connection...</p>
+        </div>
+    </main>
+
+    <!-- Input Box -->
+    <footer class="p-4 bg-white border-t border-gray-200 shrink-0">
+        <div class="max-w-4xl mx-auto flex items-end gap-2">
+            <div class="flex-1 relative">
+                <textarea id="msgInput" placeholder="Type a message..." 
+                    class="w-full border border-gray-300 rounded-2xl px-4 py-3 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent transition-all resize-none max-h-32 bg-gray-50" 
+                    rows="1"></textarea>
+            </div>
+            <button id="sendBtn" class="bg-blue-600 text-white p-3.5 rounded-full hover:bg-blue-700 transition-all shadow-md active:scale-90 disabled:opacity-50">
+                <i data-lucide="send" class="w-5 h-5"></i>
+            </button>
+        </div>
+        <div class="text-[10px] text-center text-gray-400 mt-2">
+            Connected via Real-time Database. No Node.js required.
+        </div>
+    </footer>
+
+    <script type="module">
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/11.1.0/firebase-app.js";
+        import { getFirestore, collection, addDoc, onSnapshot, serverTimestamp, query, deleteDoc, getDocs, orderBy } from "https://www.gstatic.com/firebasejs/11.1.0/firebase-firestore.js";
+        import { getAuth, signInAnonymously } from "https://www.gstatic.com/firebasejs/11.1.0/firebase-auth.js";
+
+        // IMPORTANT: Oya Github eke host karana nisa, __firebase_config variable eka manually provide karanna wenawa environment eka eliye nam.
+        // Me code eka Canvas eke run weddi auto configurations gannawa.
+        const firebaseConfig = typeof __firebase_config !== 'undefined' ? JSON.parse(__firebase_config) : {
+            // Oyaage swantha Firebase project ekak thiyenam eke config methanata danna puluwan.
+            // Nathnam Canvas eka haraha run wenna meka thiyanna.
+            apiKey: "", 
+            authDomain: "",
+            projectId: "",
+            storageBucket: "",
+            messagingSenderId: "",
+            appId: ""
+        };
+
+        const appId = typeof __app_id !== 'undefined' ? __app_id : 'standalone-msg-share-github';
+
+        const app = initializeApp(firebaseConfig);
+        const auth = getAuth(app);
+        const db = getFirestore(app);
+
+        const messageList = document.getElementById('messageList');
+        const msgInput = document.getElementById('msgInput');
+        const sendBtn = document.getElementById('sendBtn');
+        const clearBtn = document.getElementById('clearBtn');
+        const status = document.getElementById('status');
+
+        let user = null;
+
+        // Auto-resize textarea
+        msgInput.addEventListener('input', function() {
+            this.style.height = 'auto';
+            this.style.height = (this.scrollHeight) + 'px';
+        });
+
+        // Anonymous Auth
+        async function initApp() {
+            try {
+                const cred = await signInAnonymously(auth);
+                user = cred.user;
+                status.innerHTML = `<span class="text-green-600 font-bold">● ONLINE</span> | ID: ${user.uid}`;
+                startListening();
+            } catch (err) {
+                status.innerHTML = `<span class="text-red-600">● CONFIGURATION ERROR</span> | Please check Firebase settings`;
+                console.error(err);
+            }
+        }
+
+        initApp();
+
+        function startListening() {
+            const q = query(collection(db, 'artifacts', appId, 'public', 'data', 'messages'));
+            
+            onSnapshot(q, (snapshot) => {
+                const data = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
+                data.sort((a, b) => (a.createdAt?.seconds || 0) - (b.createdAt?.seconds || 0));
+                renderMessages(data);
+            }, (err) => {
+                console.error("Firestore Listen Error:", err);
+            });
+        }
+
+        function renderMessages(msgs) {
+            if (msgs.length === 0) {
+                messageList.innerHTML = `
+                    <div class="flex flex-col items-center justify-center h-full text-gray-400">
+                        <i data-lucide="message-square" class="w-12 h-12 mb-2 opacity-20"></i>
+                        <p>No messages yet. Send one to start!</p>
+                    </div>`;
+                lucide.createIcons();
+                return;
+            }
+
+            messageList.innerHTML = msgs.map(msg => {
+                const isMe = msg.senderId === user.uid;
+                return `
+                    <div class="flex flex-col ${isMe ? 'items-end' : 'items-start'}">
+                        <div class="text-[9px] text-gray-400 mb-1 px-2">
+                            ${msg.deviceType === 'PC' ? '💻 PC' : '📱 Mobile'}
+                        </div>
+                        <div class="message-bubble ${isMe ? 'my-msg' : 'other-msg'}">
+                            ${escapeHtml(msg.text)}
+                        </div>
+                    </div>
+                `;
+            }).join('');
+            
+            messageList.scrollTop = messageList.scrollHeight;
+            lucide.createIcons();
+        }
+
+        async function sendMessage() {
+            const text = msgInput.value.trim();
+            if (!text || !user) return;
+
+            sendBtn.disabled = true;
+            try {
+                await addDoc(collection(db, 'artifacts', appId, 'public', 'data', 'messages'), {
+                    text: text,
+                    senderId: user.uid,
+                    deviceType: window.innerWidth > 768 ? 'PC' : 'Mobile',
+                    createdAt: serverTimestamp()
+                });
+                msgInput.value = '';
+                msgInput.style.height = 'auto';
+            } catch (err) {
+                console.error("Send Error:", err);
+            } finally {
+                sendBtn.disabled = false;
+                msgInput.focus();
+            }
+        }
+
+        sendBtn.onclick = sendMessage;
+        msgInput.onkeydown = (e) => {
+            if (e.key === 'Enter' && !e.shiftKey) {
+                e.preventDefault();
+                sendMessage();
+            }
+        };
+
+        clearBtn.onclick = async () => {
+            if (!confirm("Are you sure you want to delete all messages?")) return;
+            const snapshot = await getDocs(collection(db, 'artifacts', appId, 'public', 'data', 'messages'));
+            for (const doc of snapshot.docs) {
+                await deleteDoc(doc.ref);
+            }
+        };
+
+        function escapeHtml(text) {
+            const div = document.createElement('div');
+            div.textContent = text;
+            return div.innerHTML;
+        }
+
+        lucide.createIcons();
+    </script>
+</body>
+</html>
